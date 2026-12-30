@@ -13,3 +13,6 @@ biryado-mobile-maker
 *.pem
 .env*
 __pycache__/
+
+/build/
+/dist/

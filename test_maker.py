@@ -28,8 +28,8 @@ class MakerTests(unittest.TestCase):
         for name, value in inputs.items():
             (self.data / name).write_bytes(value)
         self.expected = b'A' + inputs['sample'] + b'B'
-        manifest = dict(sources={k: sha(v) for k,v in inputs.items()},
-                        parts=['first','sample','last'], apk=sha(self.expected))
+        manifest = dict(sources={k: sha(v) for k, v in inputs.items()},
+                        parts=['first', 'sample', 'last'], apk=sha(self.expected))
         with zipfile.ZipFile(self.bundle, 'w') as bundle:
             bundle.writestr('manifest.json', json.dumps(manifest))
             bundle.writestr('first', b'A')
@@ -64,12 +64,21 @@ class MakerTests(unittest.TestCase):
         self.invoke(False)
         self.assertFalse(self.target.exists())
 
-    def standalone(self, arg):
+    def test_invalid_bundle(self):
+        self.bundle.write_bytes(b'not a zip')
+        self.invoke(False)
+        self.assertFalse(self.target.exists())
+
+    def standalone(self, arg, env_extra=None):
         script = self.root / 'repo/maker.py'
         script.parent.mkdir(exist_ok=True)
         shutil.copyfile(Path(__file__).with_name('maker.py'), script)
-        return subprocess.run([sys.executable, script, arg], cwd=self.root,
-                              env=dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root)),
+        output = script.parent / 'Biryado.apk'
+        env = dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root),
+                   XDG_CACHE_HOME=str(self.root / '.cache'), BIRYADO_BASE_URL='')
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run([sys.executable, script, arg], cwd=self.root, env=env,
                               capture_output=True, text=True)
 
     def test_one_argument(self):
@@ -100,3 +109,51 @@ class MakerTests(unittest.TestCase):
         result = self.standalone(self.root / 'missing')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('No encuentro Biryado_Data', result.stderr)
+
+    def test_download_base_and_cache_reuse(self):
+        url = self.bundle.as_uri()
+        env = {'BIRYADO_BASE_URL': url, 'BIRYADO_BASE_SHA256': sha(self.bundle.read_bytes())}
+        result = self.standalone(self.data, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.root / 'repo/Biryado.apk'
+        self.assertEqual(output.read_bytes(), self.expected)
+        cache = self.root / '.cache/biryado-mobile-maker/biryado-mobile-maker'
+        self.assertEqual(cache.read_bytes(), self.bundle.read_bytes())
+        output.unlink()
+        self.bundle.unlink()
+        result = self.standalone(self.data, {'BIRYADO_BASE_URL': '', 'BIRYADO_BASE_SHA256': ''})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_bytes(), self.expected)
+
+    def test_download_hash_mismatch(self):
+        env = {'BIRYADO_BASE_URL': self.bundle.as_uri(), 'BIRYADO_BASE_SHA256': '0' * 64}
+        result = self.standalone(self.data, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('SHA-256', result.stderr)
+        self.assertFalse((self.root / 'repo/Biryado.apk').exists())
+        self.assertFalse((self.root / '.cache/biryado-mobile-maker/biryado-mobile-maker').exists())
+
+    def test_embedded_bundle_is_used(self):
+        import maker
+        from unittest.mock import patch
+        embedded_dir = self.root / 'bundle-dir'
+        embedded_dir.mkdir()
+        embedded = embedded_dir / 'biryado-mobile-maker'
+        shutil.copyfile(self.bundle, embedded)
+        exe_root = self.root / 'exe'
+        exe_root.mkdir()
+        env = {'HOME': str(self.root), 'XDG_CACHE_HOME': str(self.root / '.cache'),
+               'BIRYADO_BASE_URL': '', 'BIRYADO_BASE_SHA256': ''}
+        with patch.object(sys, '_MEIPASS', str(embedded_dir), create=True), \
+                patch.dict(os.environ, env):
+            self.assertEqual(maker.resolve_bundle(exe_root, None), embedded)
+
+    def test_picker_cancel(self):
+        import maker
+        from unittest.mock import patch
+        with patch.object(sys, 'argv', ['maker.py', '--gui', '--bundle', str(self.bundle)]), \
+                patch.dict(os.environ, {'BIRYADO_PROJECT': ''}), \
+                patch.object(maker, 'pick_demo', return_value=''), \
+                patch.object(maker, 'assemble') as assemble:
+            maker.main()
+            assemble.assert_not_called()
