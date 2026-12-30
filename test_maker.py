@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,3 +63,40 @@ class MakerTests(unittest.TestCase):
         self.bundle.unlink()
         self.invoke(False)
         self.assertFalse(self.target.exists())
+
+    def standalone(self, arg):
+        script = self.root / 'repo/maker.py'
+        script.parent.mkdir(exist_ok=True)
+        shutil.copyfile(Path(__file__).with_name('maker.py'), script)
+        return subprocess.run([sys.executable, script, arg], cwd=self.root,
+                              env=dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root)),
+                              capture_output=True, text=True)
+
+    def test_one_argument(self):
+        private = self.root / 'repo/private'
+        private.mkdir(parents=True)
+        self.bundle.rename(private / 'biryado-mobile-maker')
+        demo = self.root / 'Steam Library/steamapps/common/Biryado Demo'
+        demo.mkdir(parents=True)
+        self.data.rename(demo / 'Biryado_Data')
+        for exe in ('Biryado.exe', 'Biryado.x86_64'):
+            (demo / exe).touch()
+        for arg in (demo, demo / 'Biryado_Data', demo / 'Biryado.exe',
+                    demo / 'Biryado.x86_64', demo.parents[2]):
+            with self.subTest(arg=arg):
+                result = self.standalone(arg)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = private.parent / 'Biryado.apk'
+                self.assertEqual(output.read_bytes(), self.expected)
+                output.unlink()
+
+    def test_clean_checkout(self):
+        result = self.standalone(self.data)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Falta el paquete Android', result.stderr)
+        self.assertFalse((self.root / 'repo/Biryado.apk').exists())
+
+    def test_bad_path(self):
+        result = self.standalone(self.root / 'missing')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No encuentro Biryado_Data', result.stderr)

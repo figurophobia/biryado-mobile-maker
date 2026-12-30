@@ -16,7 +16,15 @@ import zipfile
 def locate(folder):
     if folder:
         root = Path(folder).expanduser()
-        return root if root.name == 'Biryado_Data' else root / 'Biryado_Data'
+        if root.is_file() and root.name.lower() in ('biryado.exe', 'biryado.x86_64'):
+            root = root.parent
+        for data in (root, root / 'Biryado_Data',
+                     root / 'Biryado Demo/Biryado_Data',
+                     root / 'common/Biryado Demo/Biryado_Data',
+                     root / 'steamapps/common/Biryado Demo/Biryado_Data'):
+            if data.name == 'Biryado_Data' and data.is_dir():
+                return data
+        raise ValueError(f'No encuentro Biryado_Data en {root}. Comprueba la ruta de la demo.')
     roots = [Path.home() / sub for sub in (
         '.local/share/Steam', '.steam/steam', '.var/app/com.valvesoftware.Steam/.local/share/Steam')]
     if os.name == 'nt':
@@ -85,7 +93,7 @@ def assemble(bundle, data, target):
 
 def main():
     parser = argparse.ArgumentParser(description='Biryado Mobile Maker · uso local')
-    parser.add_argument('demo', nargs='?', help='Carpeta de Biryado Demo')
+    parser.add_argument('demo', nargs='?', help='Carpeta de la demo, ejecutable o biblioteca de Steam')
     parser.add_argument('-o', '--output', type=Path, help='Ruta del APK')
     parser.add_argument('--gui', action='store_true', help='Seleccionar destino con Zenity')
     parser.add_argument('--bundle', type=Path, help='Paquete local del Maker')
@@ -95,8 +103,6 @@ def main():
                   root.parent / 'biryado-touch/Builds/biryado-mobile-maker',
                   Path.home() / 'Projects/biryado-touch/Builds/biryado-mobile-maker']
     tool = args.bundle or next((path for path in candidates if path.is_file()), None)
-    if not tool or not tool.is_file():
-        parser.error('Falta el paquete local. Indica --bundle RUTA o guarda el paquete en private/biryado-mobile-maker.')
     target = args.output or root / 'Biryado.apk'
 
     def dialog(*options):
@@ -116,6 +122,9 @@ def main():
                 return
             data = locate(selection.stdout.rstrip('\n'))
         print('Demo:', data)
+        if not tool or not tool.is_file():
+            raise ValueError('Falta el paquete Android precompilado. La demo de PC no incluye '
+                             'ese archivo. Ruta esperada: ' + str(args.bundle or candidates[0]))
         if args.gui:
             selection = dialog('--file-selection', '--save', '--filename=' + str(target))
             if selection.returncode:

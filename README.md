@@ -7,8 +7,10 @@ Empaquetador local para Android. Usa Python 3.9 o posterior con su biblioteca es
 En el equipo donde ya existe el paquete del Maker y la demo compatible de Steam, ejecuta desde este repositorio
 
 ```bash
-./maker.py
+python3 maker.py "/ruta/Biryado Demo"
 ```
+
+También puedes pasar la carpeta `Biryado_Data`, el ejecutable de Windows o Linux o la raíz de la biblioteca de Steam. Sin argumentos busca la demo automáticamente.
 
 El resultado se guarda en `Biryado.apk` junto al lanzador. Si ya existe, el programa comprueba su SHA-256 y evita sobrescribirlo.
 
