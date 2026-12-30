@@ -17,6 +17,15 @@ DEFAULT_BASE_URL = 'https://github.com/figurophobia/biryado-mobile-maker/release
 BASE_SHA256 = '8949a2ee2803612cd19af9ce5577d32f1699934e0049d875943f1bb0309508c2'
 
 
+# Steam demo 0.62.2. The DLL is checked for compatibility and never copied into the APK.
+DEMO_DLL = 'Managed/Assembly-CSharp.dll'
+DEMO_DLL_HASHES = frozenset({
+    '74d27f3b92cfb2947aa0bc7cbbfae2ef30042bb5d06905125b3ebcf43077ab3a',  # Linux
+    '90ace4f1e4694b9049c5e370c8a9cd3c04fec17be5315c47030ecf0ef2aba8a8',  # Windows
+    '2bad1764bab05a197db00bff8d3151ef4ad58353daff8a81380943884695f187',  # macOS
+})
+
+
 def steam_roots():
     home = Path.home()
     if sys.platform == 'win32':
@@ -36,14 +45,56 @@ def steam_roots():
         yield home / 'snap/steam/common/.local/share/Steam'
 
 
+def steam_text(path):
+    try:
+        return path.read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return ''
+
+
 def steam_libraries(root):
     yield root
-    try:
-        config = (root / 'steamapps/libraryfolders.vdf').read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        return
-    for value in re.findall(r'"path"\s+"([^"]+)"', config, re.I):
-        yield Path(value.replace('\\\\', '\\'))
+    for folder in ('steamapps', 'config'):
+        config = steam_text(root / folder / 'libraryfolders.vdf')
+        for value in re.findall(r'"path"\s+"([^"]+)"', config, re.I):
+            yield Path(value.replace('\\\\', '\\'))
+
+
+def steam_installations(apps):
+    manifest = steam_text(apps / 'appmanifest_5018420.acf')
+    match = re.search(r'"installdir"\s+"([^"]+)"', manifest, re.I)
+    if match:
+        name = match.group(1)
+        if name not in ('.', '..') and not re.search(r'[/\\:\x00]', name):
+            yield apps / 'common' / name
+    yield apps / 'common/Biryado Demo'
+
+
+MAC_DATA = Path('Biryado.app/Contents/Resources/Data')
+
+
+def demo_folders(root):
+    if root.name == 'Biryado_Data' or root.parts[-4:] == MAC_DATA.parts:
+        yield root
+    if root.name == 'Biryado.app':
+        yield root / 'Contents/Resources/Data'
+    for demo in (root, root / 'Biryado Demo', *steam_installations(root),
+                 *steam_installations(root / 'steamapps')):
+        yield demo / 'Biryado_Data'
+        yield demo / MAC_DATA
+
+
+def steam_demos():
+    seen = set()
+    for root in steam_roots():
+        for library in steam_libraries(root):
+            for demo in steam_installations(library / 'steamapps'):
+                if demo in seen:
+                    continue
+                seen.add(demo)
+                for data in (demo / 'Biryado_Data', demo / MAC_DATA):
+                    if (data / 'Managed/Assembly-CSharp.dll').is_file():
+                        yield data
 
 
 def locate(folder):
@@ -51,18 +102,13 @@ def locate(folder):
         root = Path(folder).expanduser()
         if root.is_file() and root.name.lower() in ('biryado.exe', 'biryado.x86_64'):
             root = root.parent
-        for data in (root, root / 'Biryado_Data',
-                     root / 'Biryado Demo/Biryado_Data',
-                     root / 'common/Biryado Demo/Biryado_Data',
-                     root / 'steamapps/common/Biryado Demo/Biryado_Data'):
-            if data.name == 'Biryado_Data' and data.is_dir():
+        for data in demo_folders(root):
+            if data.is_dir():
                 return data
-        raise ValueError(f'No encuentro Biryado_Data en {root}. Comprueba la ruta de la demo.')
-    for root in steam_roots():
-        for library in steam_libraries(root):
-            data = library / 'steamapps/common/Biryado Demo/Biryado_Data'
-            if (data / 'Managed/Assembly-CSharp.dll').is_file():
-                return data
+        raise ValueError(f'No encuentro Biryado_Data ni Biryado.app en {root}. Comprueba la ruta de la demo.')
+    detected = next(steam_demos(), None)
+    if detected:
+        return detected
     raise ValueError('No encuentro la demo. Indica la carpeta de Biryado Demo como argumento.')
 
 
@@ -81,21 +127,46 @@ def file_digest(path):
         return stream_digest(source)
 
 
+def check_source(data, name, expected, output=None, total=None):
+    with (data / name).open('rb') as source:
+        actual = stream_digest(source, output, total)
+    if (name == DEMO_DLL and output is None and expected in DEMO_DLL_HASHES
+            and actual in DEMO_DLL_HASHES):
+        return
+    if actual != expected:
+        raise ValueError(f'Versión incompatible de {name}. Usa la demo de Steam correspondiente a este maker.')
+
+
+def compatible_demo(candidates, bundle):
+    sources = json.loads(bundle.read('manifest.json'))['sources']
+    errors = []
+    for data in candidates:
+        try:
+            for name, expected in sources.items():
+                check_source(data, name, expected)
+            return data
+        except (ValueError, OSError) as exc:
+            errors.append(f'{data}: {exc}')
+    raise ValueError('No se encontró una demo compatible.\n' + '\n'.join(errors))
+
+
+def choose_demo(detected):
+    initial = Path.home()
+    if detected:
+        initial = detected.parent if detected.name == 'Biryado_Data' else detected.parents[3]
+    selection = pick_demo(initial)
+    return locate(selection) if selection else None
+
+
 def assemble(bundle, data, target, check_only=False):
     manifest = json.loads(bundle.read('manifest.json'))
     sources = manifest['sources']
-
-    def check(name, output=None, total=None):
-        with (data / name).open('rb') as source:
-            actual = stream_digest(source, output, total)
-        if actual != sources[name]:
-            raise ValueError(f'Versión incompatible de {name}. Usa la demo de Steam correspondiente a este maker.')
 
     # Check validation-only inputs before writing. Hash embedded inputs as they pass.
     existing = not check_only and target.exists()
     for name in sources:
         if check_only or existing or name not in manifest['parts']:
-            check(name)
+            check_source(data, name, sources[name])
     if check_only:
         print('Demo compatible.')
         return
@@ -112,7 +183,7 @@ def assemble(bundle, data, target, check_only=False):
         with temp.open('wb') as out:
             for part in manifest['parts']:
                 if part in sources:
-                    check(part, out, checksum)
+                    check_source(data, part, sources[part], out, checksum)
                 else:
                     with bundle.open(part) as source:
                         for block in iter(lambda: source.read(512 * 1024), b''):
@@ -284,23 +355,36 @@ def main():
     destination = Path.home() / 'Downloads' if gui else root
     target = (args.output or destination / 'Biryado.apk').expanduser()
     try:
-        if gui and not args.demo:
-            try:
-                initial = locate(None).parent
-            except (ValueError, OSError):
-                initial = Path.home()
-            args.demo = pick_demo(initial)
-            if not args.demo:
-                return
-        data = locate(args.demo)
-        print('Demo:', data)
+        candidates = []
+        if args.demo:
+            data = locate(args.demo)
+        else:
+            candidates = list(steam_demos())
+            if args.gui or (gui and not candidates):
+                data = choose_demo(candidates[0] if candidates else None)
+                if data is None:
+                    return
+                candidates = []
+            elif not candidates:
+                raise ValueError('No encuentro la demo de Steam. Indica su carpeta o usa --gui.')
         tool = resolve_bundle(root, args.bundle)
         if not tool:
             raise ValueError('Falta el paquete Android base en private/biryado-mobile-maker. '
                              'Indica la base con --bundle o define BIRYADO_BASE_URL.')
-        if not args.check:
-            target.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(tool) as bundle:
+            if candidates:
+                try:
+                    data = compatible_demo(candidates, bundle)
+                except ValueError as exc:
+                    if not gui:
+                        raise
+                    notify(str(exc) + '\nSelecciona otra carpeta de la demo.', error=True)
+                    data = choose_demo(candidates[0])
+                    if data is None:
+                        return
+            print('Demo:', data)
+            if not args.check:
+                target.parent.mkdir(parents=True, exist_ok=True)
             assemble(bundle, data, target, args.check)
         message = 'Demo compatible.' if args.check else f'APK listo\n{target}'
         if args.install:

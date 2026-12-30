@@ -237,3 +237,82 @@ class MakerTests(unittest.TestCase):
         self.assertEqual((work / build.UNITY / 'Assets/StreamingAssets/Master.bank').read_bytes(), b'audio')
         self.assertFalse((work / 'Builds').exists())
         self.assertFalse((work / build.UNITY / 'Library').exists())
+
+    def test_native_mac_layout(self):
+        library = self.root / 'Steam Library'
+        demo = library / 'steamapps/common/Biryado Demo'
+        app = demo / 'Biryado.app'
+        data = app / 'Contents/Resources/Data'
+        data.parent.mkdir(parents=True)
+        self.data.rename(data)
+        (data / 'Managed').mkdir()
+        (data / 'Managed/Assembly-CSharp.dll').touch()
+        with patch.object(maker, 'steam_roots', return_value=[library]):
+            for location in (None, library, demo, app, data):
+                with self.subTest(location=location):
+                    self.assertEqual(maker.locate(location), data)
+            with patch.object(sys, 'argv', ['maker', '--gui']), \
+                    patch.object(maker, 'pick_demo', return_value='') as picker:
+                maker.main()
+                picker.assert_called_once_with(demo)
+        with zipfile.ZipFile(self.bundle) as bundle:
+            maker.assemble(bundle, maker.locate(demo), self.root / 'mac.apk')
+        self.assertEqual((self.root / 'mac.apk').read_bytes(), self.expected)
+
+    def test_double_click_secondary_mac_library(self):
+        library = self.root / 'Steam Games'
+        config = self.root / 'config'
+        config.mkdir()
+        (config / 'libraryfolders.vdf').write_text(
+            '"path" ' + json.dumps(str(library), ensure_ascii=False), encoding='utf-8')
+        apps = library / 'steamapps'
+        data = apps / 'common/Custom Demo' / maker.MAC_DATA
+        data.parent.mkdir(parents=True)
+        self.data.rename(data)
+        (apps / 'appmanifest_5018420.acf').write_text('"installdir" "Custom Demo"')
+        stale = self.root / 'steamapps/common/Biryado Demo/Biryado_Data'
+        for folder in (stale, data):
+            (folder / 'Managed').mkdir(parents=True)
+            (folder / 'Managed/Assembly-CSharp.dll').touch()
+        (stale / 'version').write_bytes(b'wrong')
+        self.assertEqual(maker.locate(library), data)
+        with patch.object(maker, 'steam_roots', return_value=[self.root]), \
+                patch.object(sys, 'frozen', True, create=True), \
+                patch.object(sys, 'argv', ['maker']), patch.object(Path, 'home', return_value=self.root), \
+                patch.object(maker, 'resolve_bundle', return_value=self.bundle), \
+                patch.object(maker, 'pick_demo') as picker, patch.object(maker, 'notify') as notify:
+            maker.main()
+            picker.assert_not_called()
+            notify.assert_called_once()
+        self.assertEqual((self.root / 'Downloads/Biryado.apk').read_bytes(), self.expected)
+
+    def test_double_click_manual_fallback(self):
+        with patch.object(maker, 'steam_roots', return_value=[]), \
+                patch.object(sys, 'frozen', True, create=True), \
+                patch.object(sys, 'argv', ['maker']), patch.object(Path, 'home', return_value=self.root), \
+                patch.object(maker, 'resolve_bundle', return_value=self.bundle), \
+                patch.object(maker, 'pick_demo', return_value=str(self.data)) as picker, \
+                patch.object(maker, 'notify'):
+            maker.main()
+            picker.assert_called_once_with(self.root)
+        self.assertEqual((self.root / 'Downloads/Biryado.apk').read_bytes(), self.expected)
+
+    def test_incompatible_auto_demo(self):
+        (self.data / 'sample').write_bytes(b'incompatible')
+        with zipfile.ZipFile(self.bundle) as bundle, self.assertRaisesRegex(ValueError, 'sample'):
+            maker.compatible_demo([self.data], bundle)
+
+    def test_only_known_validation_dlls_are_interchangeable(self):
+        dll = self.data / maker.DEMO_DLL
+        dll.parent.mkdir()
+        dll.write_bytes(b'mac')
+        with patch.object(maker, 'DEMO_DLL_HASHES', {sha(b'linux'), sha(b'mac')}):
+            maker.check_source(self.data, maker.DEMO_DLL, sha(b'linux'))
+            with self.assertRaises(ValueError):
+                maker.check_source(self.data, maker.DEMO_DLL, sha(b'unrelated'))
+            with self.assertRaises(ValueError):
+                with tempfile.TemporaryFile() as output:
+                    maker.check_source(self.data, maker.DEMO_DLL, sha(b'linux'), output, hashlib.sha256())
+            dll.write_bytes(b'unknown')
+            with self.assertRaises(ValueError):
+                maker.check_source(self.data, maker.DEMO_DLL, sha(b'linux'))

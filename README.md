@@ -6,15 +6,15 @@ Build a signed Android APK locally from a compatible **Biryado Demo** Steam inst
 
 ## Inicio rápido en español
 
-Descarga la release para tu sistema (Windows, Linux, macOS ARM64 o macOS Intel). El ejecutable ya incluye la base Android: no necesitas instalar Unity ni una licencia. Solo necesitas la demo compatible de Steam.
+Descarga la [última versión](https://github.com/figurophobia/biryado-mobile-maker/releases/latest) para tu sistema (Windows, Linux, macOS ARM64 o macOS Intel). El ejecutable ya incluye la base Android: no necesitas instalar Unity ni una licencia. Solo necesitas la demo compatible de Steam.
 
-Abre el ejecutable sin argumentos y selecciona la carpeta de la demo. Encontrarás `Biryado.apk` en la carpeta `Downloads` de tu usuario. Copia el APK al dispositivo Android para instalarlo. Desde la terminal, usa `--check` para comprobar la demo, `-o` para elegir el destino o `--install` para instalar mediante ADB. Mantén en privado la base, el APK y los ejecutables que incluyan recursos del juego.
+Abre el ejecutable sin argumentos. Busca una demo compatible en todas las bibliotecas de Steam y solo pide la carpeta si no la encuentra. Desde la v0.1.1 se admiten las demos nativas de Windows, Linux y macOS. Encontrarás `Biryado.apk` en la carpeta `Downloads` de tu usuario. Copia el APK al dispositivo Android para instalarlo. Desde la terminal, usa `--check` para comprobar la demo, `-o` para elegir el destino o `--install` para instalar mediante ADB. Mantén en privado la base, el APK y los ejecutables que incluyan recursos del juego.
 
 ## Quick start
 
 1. Install the Steam demo (app ID `5018420`). The reference installation is the Linux demo v0.62.2, Steam build `27441672`.
-2. Download the release for your OS from the GitHub Releases page and extract it. The executable embeds the Android base; no separate precompiled file is needed.
-3. Open the packaged maker with no arguments, select the demo folder and wait for verification. The graphical picker saves `Biryado.apk` in your home folder under `Downloads`.
+2. Download the release for your OS from [GitHub Releases](https://github.com/figurophobia/biryado-mobile-maker/releases/latest) and extract it. The executable embeds the Android base; no separate precompiled file is needed.
+3. Open the packaged maker with no arguments. The maker checks Steam libraries automatically and prompts only when no compatible installation is found. Version 0.1.1 supports native Windows, Linux and macOS demo files. The maker saves `Biryado.apk` in your home folder under `Downloads`.
 4. Copy the APK to your Android device and open it to install. The reference build targets Android 8.0+ (API 26), ARM64 or x86_64. The package ID is `com.fanport.biryado`.
 
 To run from source without a release executable, Python 3.9+ needs the base via `--bundle PATH`, a local `private/biryado-mobile-maker`, or the configured release URL. Source mode can also download the base from a release asset. No Unity, Java or Android SDK is needed to assemble the APK. The reference APK uses a debug signature. Keep the APK, Android base and executables containing game assets private.
@@ -37,7 +37,7 @@ python3 maker.py "/path/to/Biryado Demo" --check --bundle "/path/to/biryado-mobi
 python3 maker.py --gui -o "./Biryado.apk"
 ```
 
-The maker accepts a Steam library, `steamapps`, `common`, the demo directory, `Biryado_Data`, `Biryado.exe` or `Biryado.x86_64`. It reads extra libraries from Steam's `libraryfolders.vdf`. On macOS it checks `~/Library/Application Support/Steam`. You can copy a compatible demo folder from another computer. Native Mac game bundles are unsupported.
+The maker accepts a Steam library, `steamapps`, `common`, the demo directory, `Biryado_Data`, `Biryado.exe` or `Biryado.x86_64`. It reads extra libraries from Steam's `libraryfolders.vdf`. On macOS it checks `~/Library/Application Support/Steam`. You can copy a compatible demo folder from another computer. The maker also detects `Biryado.app/Contents/Resources/Data`. The maker recognizes the three verified platform DLLs for this demo. Both audio banks and the final signed APK must still match the exact expected hashes.
 
 ## Optional USB installation
 
@@ -62,7 +62,7 @@ Only `--install` runs `adb install -r`, after APK verification. An installation 
 | Picker fails | Use the CLI. Windows and macOS use Tk. Linux prefers Zenity and falls back to Tk. |
 | Output already exists | Identical APKs are verified and reused. For a different file choose a fresh path with `-o`. |
 
-Without `-o`, terminal builds write beside the script or executable. Running the packaged executable without arguments opens the picker. Running `maker.py` without arguments uses automatic detection.
+Without `-o`, terminal builds write beside the script or executable. The packaged executable uses Steam detection on launch. Pass `--gui` to force the picker. It reads `steamapps/appmanifest_5018420.acf` in each library and checks the demo files before selecting a copy. Running `maker.py` without arguments uses automatic detection.
 
 ## How it works
 

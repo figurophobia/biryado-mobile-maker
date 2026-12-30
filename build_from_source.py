@@ -20,8 +20,7 @@ UNITY = Path('UnityProject/ExportedProject')
 
 
 def prepare(project, work, data):
-    if maker.file_digest(data / 'Managed/Assembly-CSharp.dll') != DLL_SHA256:
-        raise ValueError('Versión incompatible de Assembly-CSharp.dll.')
+    maker.check_source(data, maker.DEMO_DLL, DLL_SHA256)
     audio = Path('Assets/StreamingAssets')
     for bank, digest in BANKS.items():
         if maker.file_digest(data / 'StreamingAssets' / bank) != digest:
