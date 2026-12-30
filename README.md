@@ -1,56 +1,115 @@
 # Biryado Mobile Maker
 
-Crea una APK Android de Biryado a partir de la demo compatible de Steam. El usuario final solo indica la ruta de la demo: no necesita Unity, Android SDK, Java ni archivos precompilados aparte.
+Build a signed Android APK locally from a compatible **Biryado Demo** Steam installation. The maker runs on Windows, Linux and macOS. Android is the only output. This is an unofficial fan project.
 
-## Uso
+**Players only need the matching Steam demo.** Download the self-contained release executable for your operating system: it embeds the Android base, so you need no Unity installation, license, Java or Android SDK. Release executables contain compiled game assets; keep the repository, base and builds private.
 
-```bash
-./BiryadoMaker "/ruta/a/Biryado Demo"
-# o desde el código:
-python3 maker.py "/ruta/a/Biryado Demo"
+## Inicio rápido en español
+
+Descarga la release para tu sistema (Windows, Linux, macOS ARM64 o macOS Intel). El ejecutable ya incluye la base Android: no necesitas instalar Unity ni una licencia. Solo necesitas la demo compatible de Steam.
+
+Abre el ejecutable sin argumentos y selecciona la carpeta de la demo. Encontrarás `Biryado.apk` en la carpeta `Downloads` de tu usuario. Copia el APK al dispositivo Android para instalarlo. Desde la terminal, usa `--check` para comprobar la demo, `-o` para elegir el destino o `--install` para instalar mediante ADB. Mantén en privado la base, el APK y los ejecutables que incluyan recursos del juego.
+
+## Quick start
+
+1. Install the Steam demo (app ID `5018420`). The reference installation is the Linux demo v0.62.2, Steam build `27441672`.
+2. Download the release for your OS from the GitHub Releases page and extract it. The executable embeds the Android base; no separate precompiled file is needed.
+3. Open the packaged maker with no arguments, select the demo folder and wait for verification. The graphical picker saves `Biryado.apk` in your home folder under `Downloads`.
+4. Copy the APK to your Android device and open it to install. The reference build targets Android 8.0+ (API 26), ARM64 or x86_64. The package ID is `com.fanport.biryado`.
+
+To run from source without a release executable, Python 3.9+ needs the base via `--bundle PATH`, a local `private/biryado-mobile-maker`, or the configured release URL. Source mode can also download the base from a release asset. No Unity, Java or Android SDK is needed to assemble the APK. The reference APK uses a debug signature. Keep the APK, Android base and executables containing game assets private.
+
+## Desktop commands
+
+| Host | Check the demo | Build using Steam detection |
+| --- | --- | --- |
+| Windows PowerShell | `.\BiryadoMaker.exe --check` | `.\BiryadoMaker.exe -o .\Biryado.apk` |
+| Linux or macOS | `./BiryadoMaker --check` | `./BiryadoMaker -o ./Biryado.apk` |
+| Python | `python3 maker.py --check` | `python3 maker.py -o ./Biryado.apk` |
+
+On Windows, use `py -3 maker.py` for the Python examples. Extract the archive first. On Linux and macOS run `chmod +x BiryadoMaker` if needed. macOS builds are command-line executables, without Apple notarization.
+
+```sh
+# Check a specific installation before building
+python3 maker.py "/path/to/Biryado Demo" --check --bundle "/path/to/biryado-mobile-maker"
+
+# Use the folder picker and choose the output path
+python3 maker.py --gui -o "./Biryado.apk"
 ```
 
-El APK se guarda como `Biryado.apk` junto al ejecutable o script. Puedes pasar la carpeta `Biryado Demo`, la carpeta `Biryado_Data`, el ejecutable de Windows/Linux o la raíz de la biblioteca de Steam. Sin argumento se busca la demo instalada por Steam. `-o ruta.apk` cambia el destino. `--gui` abre el selector de carpeta con Zenity en Linux o Tk en Windows. Si ya existe un APK distinto en el destino no se sobrescribe.
+The maker accepts a Steam library, `steamapps`, `common`, the demo directory, `Biryado_Data`, `Biryado.exe` or `Biryado.x86_64`. It reads extra libraries from Steam's `libraryfolders.vdf`. On macOS it checks `~/Library/Application Support/Steam`. You can copy a compatible demo folder from another computer. Native Mac game bundles are unsupported.
 
-El script comprueba la versión de la demo (`Assembly-CSharp.dll` y los bancos `Master.bank` / `Master.strings.bank`), inyecta esos archivos en la base Android ya firmada y verifica el SHA-256 del APK resultante.
+## Optional USB installation
 
-## Base Android: incluida o descargada automáticamente
+Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools), put `adb` on your PATH, enable USB debugging and authorize your computer on the device.
 
-`./BiryadoMaker` (el ejecutable de release) lleva la base Android dentro, así que solo hay que distribuirlo a él. Al ejecutarse en modo código, `maker.py` busca la base en este orden:
+```sh
+adb devices
+python3 maker.py --install
+# For multiple connected devices, use the serial from adb devices
+python3 maker.py --install --serial SERIAL
+```
 
-1. `private/biryado-mobile-maker` (o `--bundle RUTA`).
-2. `../biryado-touch/Builds/biryado-mobile-maker` y `~/Projects/biryado-touch/Builds/biryado-mobile-maker`.
-3. Caché local `~/.cache/biryado-mobile-maker/biryado-mobile-maker`.
-4. Descarga desde la release de GitHub configurada en `DEFAULT_BASE_URL` y comprueba su SHA-256.
+Only `--install` runs `adb install -r`, after APK verification. An installation failure leaves the APK available for manual installation. No save transfer or iOS build is included.
 
-Variables opcionales: `BIRYADO_BASE_URL` cambia la URL de descarga (vacía desactiva la descarga) y `BIRYADO_BASE_SHA256` cambia el hash esperado (vacía desactiva la comprobación). La caché usa `XDG_CACHE_HOME` si está definida.
+## Troubleshooting
 
-## Crear el ejecutable de release
+| Symptom | What to do |
+| --- | --- |
+| Steam detection fails | Pass the demo folder in quotes. Check for `Biryado_Data/Managed/Assembly-CSharp.dll`. |
+| Incompatible version | Run `--check` with the matching base. It checks the DLL and both FMOD banks without writing an APK. Steam updates or different platform builds can change these files. |
+| Missing base or download error | Use the self-contained release executable, or supply a local base with `--bundle`. |
+| Picker fails | Use the CLI. Windows and macOS use Tk. Linux prefers Zenity and falls back to Tk. |
+| Output already exists | Identical APKs are verified and reused. For a different file choose a fresh path with `-o`. |
 
-La base se copia a `private/biryado-mobile-maker` y PyInstaller genera un único ejecutable con ella incrustada. PyInstaller no compila para otra plataforma: el `.exe` de Windows se genera en Windows y el binario de Linux en Linux.
+Without `-o`, terminal builds write beside the script or executable. Running the packaged executable without arguments opens the picker. Running `maker.py` without arguments uses automatic detection.
 
-```bash
-# Linux
+## How it works
+
+The private Unity Android build supplies the compiled game and assets. The maker checks the demo DLL for compatibility, streams `Master.bank` and `Master.strings.bank` into the signed build, then verifies the final SHA-256 before saving. Changing Android gameplay requires rebuilding the separate Unity project and regenerating the base with `scripts/pack_maker.py`.
+
+An explicit `--bundle` takes precedence. Otherwise the maker checks its embedded data, `private/`, the executable directory, local `biryado-touch/Builds` directories (source only), then the cache and finally the configured release URL. Only use trusted local bundles. Downloads and cached files are checked against `BASE_SHA256`. Set `BIRYADO_BASE_URL` to an empty string for offline use. Override `BIRYADO_BASE_SHA256` for a different trusted download. An empty hash disables this check.
+
+Cache locations use `%LOCALAPPDATA%` on Windows, `~/Library/Caches` on macOS and `$XDG_CACHE_HOME` or `~/.cache` on Linux, under `biryado-mobile-maker/`.
+
+## Developers only — build the self-contained Linux maker
+
+With a trusted local `biryado-touch` source tree, its Linux toolchain, an active Unity license, PyInstaller or uv, and the matching Steam demo, run this from the maker directory.
+
+```sh
+python3 build_from_source.py ../biryado-touch
+```
+
+Add `--demo "/path/to/Biryado Demo"` for a custom Steam installation. This executes the specified project's build scripts. It checks the demo DLL and audio hashes, copies the Unity project into a temporary workspace, supplies both banks from Steam, and runs Unity and Android signature verification. It requires no existing APK or base. Each successful run writes a fresh `private/android-*/` directory with the standalone `BiryadoMaker`, `Biryado.apk`, the matching `biryado-mobile-maker` base and the Unity log. Use that base with `--bundle` for subsequent builds. The private Unity source and tools are separate from the Steam demo.
+
+For a Linux isolation test with Bubblewrap, run the following from the maker directory, substituting the output folder. The test exposes only system libraries, the executable and the Steam data to a fresh user environment, disables networking, and compares the output byte for byte with the reference APK.
+
+```sh
+bash test_offline.sh private/android-EXAMPLE/BiryadoMaker private/android-EXAMPLE/Biryado.apk
+```
+
+## Build and test
+
+The [desktop workflow](.github/workflows/build.yml) builds the self-contained maker for Linux, Windows, Apple Silicon macOS and Intel macOS. It downloads the private Android base from the `base` release asset, embeds it with PyInstaller, tests the packaged executable, and uploads artifacts. Pushing a `v*` tag publishes a GitHub Release containing all four OS builds plus the base asset.
+
+For a local build, place the base at `private/biryado-mobile-maker` (the scripts also look in `../biryado-touch/Builds/`), then run:
+
+```powershell
+# Windows PowerShell
+python -m pip install "pyinstaller>=6.10,<7"
+.\build_release.bat
+```
+
+```sh
+# Linux or macOS
+python3 -m pip install "pyinstaller>=6.10,<7"
 bash build_release.sh
-./dist/BiryadoMaker "/ruta/a/Biryado Demo"
-
-# Windows (cmd o PowerShell)
-build_release.bat
-dist\BiryadoMaker.exe "C:\ruta\a\Biryado Demo"
 ```
 
-En Windows, `maker.py` también funciona directamente con Python 3.9+ (`python maker.py "C:\ruta\a\Biryado Demo"`): usa la GUI Tk para elegir carpeta, los MessageBox nativos y la caché en `%LOCALAPPDATA%\biryado-mobile-maker`.
+Set `MAKER_CODE_ONLY=1` to build without embedding the base. Output goes to `dist/`.
 
-Publica `dist/BiryadoMaker` (Linux) y `dist\BiryadoMaker.exe` (Windows) como assets de la release de GitHub. Opcionalmente publica también `private/biryado-mobile-maker` con el nombre `biryado-mobile-maker` para que el modo código lo descargue solo. Si regeneras la base, actualiza `BASE_SHA256` en `maker.py` con `sha256sum private/biryado-mobile-maker` (o `certutil -hashfile` en Windows).
+Run `python3 -m unittest -v` for synthetic tests. The workflow also runs the packaged maker on Windows, Linux, Apple Silicon and Intel macOS. These tests cover assembly with synthetic data. Verify the actual demo and test on Android separately.
 
-## Alcance
+## Credits
 
-La base privada contiene el runtime y los recursos Unity ya compilados para Android del proyecto `biryado-touch`; la demo solo aporta el ensamblado gestionado y los bancos de audio. Cambiar el juego o el código Android requiere recompilar `biryado-touch` y regenerar la base con `python3 scripts/pack_maker.py`. No genera IPA.
-
-## Pruebas
-
-```bash
-python3 -m unittest -v
-```
-
-Las pruebas usan datos sintéticos, sin Steam, red ni archivos del juego.
+The [Balatro Mobile Maker](https://github.com/blake502/balatro-mobile-maker) quick start and optional USB installation inspired this workflow. Biryado belongs to its creators.

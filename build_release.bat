@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not exist "private\biryado-mobile-maker" (
+if not defined MAKER_CODE_ONLY if not exist "private\biryado-mobile-maker" (
     if exist "..\biryado-touch\Builds\biryado-mobile-maker" (
         if not exist private mkdir private
         copy /Y "..\biryado-touch\Builds\biryado-mobile-maker" "private\biryado-mobile-maker" >nul

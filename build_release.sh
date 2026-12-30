@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ ! -f private/biryado-mobile-maker ]]; then
+if [[ -z "${MAKER_CODE_ONLY:-}" && ! -f private/biryado-mobile-maker ]]; then
     src="../biryado-touch/Builds/biryado-mobile-maker"
     if [[ ! -f "$src" ]]; then
         echo "Falta private/biryado-mobile-maker (o $src)." >&2

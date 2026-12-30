@@ -1,0 +1,90 @@
+name: Desktop maker
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            label: Linux-X64
+          - os: windows-latest
+            label: Windows-X64
+          - os: macos-15
+            label: macOS-ARM64
+          - os: macos-15-intel
+            label: macOS-X64
+    runs-on: ${{ matrix.os }}
+    env:
+      BIRYADO_BASE_URL: ''
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download private Android base
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p private
+          gh release download base --repo "$GITHUB_REPOSITORY" --pattern biryado-mobile-maker --dir private --clobber
+      - run: python -m unittest -v
+      - run: python -m pip install "pyinstaller>=6.10,<7"
+      - name: Package with embedded Android base
+        run: python -m PyInstaller --clean --noconfirm BiryadoMaker.spec
+      - name: Test native executable with synthetic data
+        run: python -m unittest -v test_maker.MakerTests.test_roundtrip test_maker.MakerTests.test_wrong_input test_maker.MakerTests.test_check
+        env:
+          TEST_PACKAGED: '1'
+      - name: Stage release executable
+        shell: bash
+        run: |
+          mkdir -p release
+          if [ -f dist/BiryadoMaker.exe ]; then
+            cp dist/BiryadoMaker.exe "release/BiryadoMaker-${{ matrix.label }}.exe"
+          else
+            chmod +x dist/BiryadoMaker
+            tar -czf "release/BiryadoMaker-${{ matrix.label }}.tar.gz" -C dist BiryadoMaker
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BiryadoMaker-${{ matrix.label }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Download Android base asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download base --repo "$GITHUB_REPOSITORY" --pattern biryado-mobile-maker --dir release --clobber
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Biryado Mobile Maker $GITHUB_REF_NAME" \
+              --notes "Self-contained makers with the Android base embedded for Windows, Linux and macOS (ARM64 and Intel). Download the build for your OS, pass the Biryado Demo folder path, and no Unity install or license is required."
+          gh release upload "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --clobber

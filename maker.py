@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,35 @@ import zipfile
 # Prebuilt Unity Android base (runtime and assets; the demo supplies the DLL and audio banks).
 DEFAULT_BASE_URL = 'https://github.com/figurophobia/biryado-mobile-maker/releases/latest/download/biryado-mobile-maker'
 BASE_SHA256 = '8949a2ee2803612cd19af9ce5577d32f1699934e0049d875943f1bb0309508c2'
+
+
+def steam_roots():
+    home = Path.home()
+    if sys.platform == 'win32':
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam') as key:
+                yield Path(winreg.QueryValueEx(key, 'SteamPath')[0])
+        except OSError:
+            pass
+        yield Path(os.getenv('ProgramFiles(x86)', 'C:/Program Files (x86)')) / 'Steam'
+    elif sys.platform == 'darwin':
+        yield home / 'Library/Application Support/Steam'
+    else:
+        yield Path(os.getenv('XDG_DATA_HOME') or home / '.local/share') / 'Steam'
+        yield home / '.steam/steam'
+        yield home / '.var/app/com.valvesoftware.Steam/.local/share/Steam'
+        yield home / 'snap/steam/common/.local/share/Steam'
+
+
+def steam_libraries(root):
+    yield root
+    try:
+        config = (root / 'steamapps/libraryfolders.vdf').read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return
+    for value in re.findall(r'"path"\s+"([^"]+)"', config, re.I):
+        yield Path(value.replace('\\\\', '\\'))
 
 
 def locate(folder):
@@ -28,19 +58,11 @@ def locate(folder):
             if data.name == 'Biryado_Data' and data.is_dir():
                 return data
         raise ValueError(f'No encuentro Biryado_Data en {root}. Comprueba la ruta de la demo.')
-    roots = [Path.home() / sub for sub in (
-        '.local/share/Steam', '.steam/steam', '.var/app/com.valvesoftware.Steam/.local/share/Steam')]
-    if os.name == 'nt':
-        roots.append(Path(os.getenv('ProgramFiles(x86)', 'C:/Program Files (x86)')) / 'Steam')
-    for root in roots.copy():
-        vdf = root / 'steamapps/libraryfolders.vdf'
-        if vdf.is_file():
-            for value in re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors='replace')):
-                roots.append(Path(value.replace('\\\\', '\\')))
-    for root in roots:
-        data = root / 'steamapps/common/Biryado Demo/Biryado_Data'
-        if (data / 'Managed/Assembly-CSharp.dll').is_file():
-            return data
+    for root in steam_roots():
+        for library in steam_libraries(root):
+            data = library / 'steamapps/common/Biryado Demo/Biryado_Data'
+            if (data / 'Managed/Assembly-CSharp.dll').is_file():
+                return data
     raise ValueError('No encuentro la demo. Indica la carpeta de Biryado Demo como argumento.')
 
 
@@ -59,7 +81,7 @@ def file_digest(path):
         return stream_digest(source)
 
 
-def assemble(bundle, data, target):
+def assemble(bundle, data, target, check_only=False):
     manifest = json.loads(bundle.read('manifest.json'))
     sources = manifest['sources']
 
@@ -70,10 +92,13 @@ def assemble(bundle, data, target):
             raise ValueError(f'Versión incompatible de {name}. Usa la demo de Steam correspondiente a este maker.')
 
     # Check validation-only inputs before writing. Hash embedded inputs as they pass.
-    existing = target.exists()
+    existing = not check_only and target.exists()
     for name in sources:
-        if existing or name not in manifest['parts']:
+        if check_only or existing or name not in manifest['parts']:
             check(name)
+    if check_only:
+        print('Demo compatible.')
+        return
     if existing:
         with target.open('rb') as current:
             actual = stream_digest(current)
@@ -113,8 +138,13 @@ def valid_bundle(path):
     try:
         with zipfile.ZipFile(path) as bundle:
             manifest = json.loads(bundle.read('manifest.json'))
-        return (isinstance(manifest.get('parts'), list)
+        return (isinstance(manifest, dict)
+                and isinstance(manifest.get('parts'), list)
+                and bool(manifest['parts'])
+                and all(isinstance(part, str) for part in manifest['parts'])
                 and isinstance(manifest.get('sources'), dict)
+                and bool(manifest['sources'])
+                and all(isinstance(value, str) for value in manifest['sources'].values())
                 and isinstance(manifest.get('apk'), str))
     except (KeyError, ValueError, OSError, zipfile.BadZipFile):
         return False
@@ -151,7 +181,7 @@ def download_bundle(url, target, expected):
         print(f'Base descargada ({target.stat().st_size / (1024 * 1024):.1f} MB):', target)
     except OSError as exc:
         Path(name).unlink(missing_ok=True)
-        raise ValueError(f'No pude descargar el paquete base desde {url}: {exc}') from exc
+        raise ValueError(f'No pude descargar el paquete base desde {url}: {exc}. Usa --bundle con una base local.') from exc
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
@@ -187,11 +217,23 @@ def resolve_bundle(root, explicit):
     return cache
 
 
+def tk_dialog(method, *args, **kwargs):
+    try:
+        from tkinter import TclError, filedialog, messagebox
+    except ImportError as exc:
+        raise ValueError('Falta Tk. Usa la terminal sin --gui.') from exc
+    dialogs = {'folder': filedialog.askdirectory, 'error': messagebox.showerror,
+               'info': messagebox.showinfo}
+    try:
+        return dialogs[method](*args, **kwargs)
+    except TclError as exc:
+        raise ValueError('No se pudo abrir la ventana. Usa la terminal sin --gui.') from exc
+
+
 def pick_demo(initial):
-    if os.name == 'nt':
-        from tkinter import filedialog
-        return filedialog.askdirectory(title='Selecciona Biryado Demo', initialdir=str(initial),
-                                       mustexist=True)
+    if sys.platform in ('win32', 'darwin') or not shutil.which('zenity'):
+        return tk_dialog('folder', title='Selecciona Biryado Demo', initialdir=str(initial),
+                         mustexist=True)
     result = subprocess.run(['zenity', '--file-selection', '--directory',
                              '--title=Selecciona Biryado Demo', '--filename=' + str(initial) + '/'],
                             stdout=subprocess.PIPE, text=True)
@@ -206,9 +248,21 @@ def notify(message, error=False):
     if os.name == 'nt':
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, message, 'Biryado Mobile Maker', 16 if error else 64)
+    elif sys.platform == 'darwin' or not shutil.which('zenity'):
+        tk_dialog('error' if error else 'info', 'Biryado Mobile Maker', message)
     else:
         subprocess.run(['zenity', '--title=Biryado Mobile Maker', '--error' if error else '--info',
                         '--no-markup', '--text=' + message])
+
+
+def install_apk(target, serial):
+    adb = shutil.which('adb')
+    if not adb:
+        raise ValueError('APK listo. Instala Android SDK Platform-Tools y añade adb al PATH.')
+    command = [adb]
+    if serial:
+        command.extend(['-s', serial])
+    subprocess.run([*command, 'install', '-r', str(target.resolve())], check=True)
 
 
 def main():
@@ -217,11 +271,18 @@ def main():
     parser.add_argument('-o', '--output', type=Path, help='Ruta del APK')
     parser.add_argument('--gui', action='store_true', help='Seleccionar la carpeta de la demo')
     parser.add_argument('--bundle', type=Path, help='Paquete base local (normalmente no hace falta)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true', help='Comprobar la demo sin crear el APK')
+    mode.add_argument('--install', action='store_true', help='Instalar el APK verificado con adb')
+    parser.add_argument('--serial', help='Dispositivo adb para --install')
     args = parser.parse_args()
+    if args.serial and not args.install:
+        parser.error('--serial requiere --install')
     frozen = getattr(sys, 'frozen', False)
     root = Path(sys.executable if frozen else __file__).resolve().parent
     gui = args.gui or (frozen and len(sys.argv) == 1)
-    target = args.output or root / 'Biryado.apk'
+    destination = Path.home() / 'Downloads' if gui else root
+    target = (args.output or destination / 'Biryado.apk').expanduser()
     try:
         if gui and not args.demo:
             try:
@@ -236,17 +297,22 @@ def main():
         tool = resolve_bundle(root, args.bundle)
         if not tool:
             raise ValueError('Falta el paquete Android base en private/biryado-mobile-maker. '
-                             'Usa el ejecutable de una release o define BIRYADO_BASE_URL.')
-        target.parent.mkdir(parents=True, exist_ok=True)
+                             'Indica la base con --bundle o define BIRYADO_BASE_URL.')
+        if not args.check:
+            target.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(tool) as bundle:
-            assemble(bundle, data, target)
+            assemble(bundle, data, target, args.check)
+        message = 'Demo compatible.' if args.check else f'APK listo\n{target}'
+        if args.install:
+            install_apk(target, args.serial)
+            message = f'APK instalado\n{target}'
         if gui:
-            notify('APK listo\n' + str(target))
+            notify(message)
     except (ValueError, KeyError, OSError, ImportError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
         if gui:
             try:
                 notify(str(exc), error=True)
-            except OSError:
+            except (OSError, ValueError):
                 pass
         sys.exit(f'Error: {exc}')
 

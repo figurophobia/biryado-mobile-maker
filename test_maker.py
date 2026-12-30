@@ -9,6 +9,9 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
+
+import maker
 
 
 def sha(data):
@@ -35,9 +38,12 @@ class MakerTests(unittest.TestCase):
             bundle.writestr('first', b'A')
             bundle.writestr('last', b'B')
 
-    def invoke(self, success):
-        result = subprocess.run([sys.executable, Path(__file__).with_name('maker.py'),
-                                 self.root, '--bundle', self.bundle, '-o', self.target],
+    def invoke(self, success, *args):
+        repo = Path(__file__).resolve().parent
+        command = [sys.executable, repo / 'maker.py']
+        if os.getenv('TEST_PACKAGED') == '1':
+            command = [repo / 'dist' / ('BiryadoMaker.exe' if os.name == 'nt' else 'BiryadoMaker')]
+        result = subprocess.run([*command, self.root, '--bundle', self.bundle, '-o', self.target, *args],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, success, result.stderr)
 
@@ -73,8 +79,10 @@ class MakerTests(unittest.TestCase):
         script = self.root / 'repo/maker.py'
         script.parent.mkdir(exist_ok=True)
         shutil.copyfile(Path(__file__).with_name('maker.py'), script)
-        output = script.parent / 'Biryado.apk'
-        env = dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root),
+        with patch.object(Path, 'home', return_value=self.root), patch.dict(
+                os.environ, LOCALAPPDATA=str(self.root), XDG_CACHE_HOME=str(self.root / '.cache')):
+            self.cache = maker.cache_path()
+        env = dict(os.environ, LOCALAPPDATA=str(self.root), HOME=str(self.root), USERPROFILE=str(self.root),
                    XDG_CACHE_HOME=str(self.root / '.cache'), BIRYADO_BASE_URL='')
         if env_extra:
             env.update(env_extra)
@@ -117,7 +125,7 @@ class MakerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = self.root / 'repo/Biryado.apk'
         self.assertEqual(output.read_bytes(), self.expected)
-        cache = self.root / '.cache/biryado-mobile-maker/biryado-mobile-maker'
+        cache = self.cache
         self.assertEqual(cache.read_bytes(), self.bundle.read_bytes())
         output.unlink()
         self.bundle.unlink()
@@ -131,11 +139,9 @@ class MakerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('SHA-256', result.stderr)
         self.assertFalse((self.root / 'repo/Biryado.apk').exists())
-        self.assertFalse((self.root / '.cache/biryado-mobile-maker/biryado-mobile-maker').exists())
+        self.assertFalse(self.cache.exists())
 
     def test_embedded_bundle_is_used(self):
-        import maker
-        from unittest.mock import patch
         embedded_dir = self.root / 'bundle-dir'
         embedded_dir.mkdir()
         embedded = embedded_dir / 'biryado-mobile-maker'
@@ -149,11 +155,85 @@ class MakerTests(unittest.TestCase):
             self.assertEqual(maker.resolve_bundle(exe_root, None), embedded)
 
     def test_picker_cancel(self):
-        import maker
-        from unittest.mock import patch
         with patch.object(sys, 'argv', ['maker.py', '--gui', '--bundle', str(self.bundle)]), \
                 patch.dict(os.environ, {'BIRYADO_PROJECT': ''}), \
                 patch.object(maker, 'pick_demo', return_value=''), \
                 patch.object(maker, 'assemble') as assemble:
             maker.main()
             assemble.assert_not_called()
+
+    def test_check(self):
+        self.invoke(True, '--check')
+        (self.data / 'sample').write_bytes(b'wrong')
+        self.invoke(False, '--check')
+        self.assertFalse(self.target.parent.exists())
+
+    def test_steam_library(self):
+        library = self.root / 'Steam Games'
+        data = library / 'steamapps/common/Biryado Demo/Biryado_Data'
+        (data / 'Managed').mkdir(parents=True)
+        (data / 'Managed/Assembly-CSharp.dll').touch()
+        steam = self.root / 'steamapps'
+        steam.mkdir()
+        (steam / 'libraryfolders.vdf').write_text(
+            '"path" ' + json.dumps(str(library), ensure_ascii=False), encoding='utf-8')
+        with patch.object(maker, 'steam_roots', return_value=[self.root]):
+            self.assertEqual(maker.locate(None), data)
+
+    def test_mac_steam(self):
+        with patch.object(sys, 'platform', 'darwin'):
+            self.assertEqual(next(maker.steam_roots()), Path.home() / 'Library/Application Support/Steam')
+            with patch.object(maker, 'tk_dialog', return_value='') as dialog:
+                self.assertEqual(maker.pick_demo(self.root), '')
+                dialog.assert_called_once()
+
+    def test_adb_install(self):
+        with patch.object(shutil, 'which', return_value='adb'), patch.object(subprocess, 'run') as run:
+            maker.install_apk(self.target, 'device')
+            run.assert_called_once_with(
+                ['adb', '-s', 'device', 'install', '-r', str(self.target.resolve())], check=True)
+
+    def test_install_requires_verified_apk(self):
+        (self.data / 'sample').write_bytes(b'wrong')
+        with patch.object(sys, 'argv', ['maker', str(self.root), '--bundle', str(self.bundle),
+                                        '-o', str(self.target), '--install']), \
+                patch.object(maker, 'install_apk') as install, self.assertRaises(SystemExit):
+            maker.main()
+        install.assert_not_called()
+
+    def test_portable_offline_folder(self):
+        repo = self.root / 'repo'
+        repo.mkdir()
+        shutil.copyfile(self.bundle, repo / 'biryado-mobile-maker')
+        result = self.standalone(self.data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((repo / 'Biryado.apk').read_bytes(), self.expected)
+        self.assertFalse(self.cache.exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux Unity toolchain')
+    def test_isolated_unity_inputs(self):
+        import build_from_source as build
+        project = self.root / 'trusted'
+        work = self.root / 'work'
+        work.mkdir()
+        (project / 'scripts').mkdir(parents=True)
+        for script in ('build.sh', 'verify.py', 'pack_maker.py', 'maker.py'):
+            (project / 'scripts' / script).touch()
+        for folder in ('Assets', 'Packages', 'ProjectSettings', 'Library'):
+            (project / build.UNITY / folder).mkdir(parents=True)
+        (project / 'Builds').mkdir()
+        (project / 'Builds/BiryadoTouch.apk').write_bytes(b'old')
+        (self.data / 'Managed').mkdir()
+        (self.data / 'Managed/Assembly-CSharp.dll').write_bytes(b'dll')
+        (self.data / 'StreamingAssets').mkdir()
+        bank = self.data / 'StreamingAssets/Master.bank'
+        bank.write_bytes(b'bad')
+        with patch.object(build, 'DLL_SHA256', sha(b'dll')), \
+                patch.object(build, 'BANKS', {'Master.bank': sha(b'audio')}):
+            with self.assertRaises(ValueError):
+                build.prepare(project, work, self.data)
+            bank.write_bytes(b'audio')
+            build.prepare(project, work, self.data)
+        self.assertEqual((work / build.UNITY / 'Assets/StreamingAssets/Master.bank').read_bytes(), b'audio')
+        self.assertFalse((work / 'Builds').exists())
+        self.assertFalse((work / build.UNITY / 'Library').exists())

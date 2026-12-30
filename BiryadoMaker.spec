@@ -2,7 +2,7 @@
 import os
 
 bundle = os.path.join('private', 'biryado-mobile-maker')
-datas = [(bundle, '.')] if os.path.isfile(bundle) else []
+datas = [(bundle, '.')] if not os.getenv('MAKER_CODE_ONLY') and os.path.isfile(bundle) else []
 
 a = Analysis(
     ['maker.py'],
