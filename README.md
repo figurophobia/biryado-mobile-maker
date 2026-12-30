@@ -27,6 +27,12 @@ On a Mac, check **Apple menu → About This Mac**. Choose Apple Silicon for an A
 
 The APK supports **Android 8.0 or later** on ARM64 and x86_64. The maker produces Android builds only. It does not transfer Steam saves.
 
+## Joker controls
+
+- **Tap once** on a joker you own to see its description and sell value. The price stays visible until you tap elsewhere.
+- **Double-tap the same joker** within 450 ms to sell it.
+- **Drag** to reorder your jokers without selling them.
+
 ## Optional USB installation
 
 If you already use [Android Debug Bridge](https://developer.android.com/tools/adb), connect your phone, enable USB debugging and authorize your computer. With `adb` on your PATH, run the command for your system from the maker folder.
