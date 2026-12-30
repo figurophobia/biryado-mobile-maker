@@ -1,0 +1,15 @@
+private/
+Builds/
+biryado-mobile-maker
+*.apk
+*.aab
+*.ipa
+*.zip
+*.bank
+*.dll
+*.so
+*.keystore
+*.jks
+*.pem
+.env*
+__pycache__/
