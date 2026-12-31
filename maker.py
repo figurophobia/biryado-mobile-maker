@@ -14,7 +14,7 @@ import zipfile
 
 # Prebuilt Unity Android base (runtime and assets; the demo supplies the DLL and audio banks).
 DEFAULT_BASE_URL = 'https://github.com/figurophobia/biryado-mobile-maker/releases/latest/download/biryado-mobile-maker'
-BASE_SHA256 = 'aebcd1a092191bfbb73ffab2c0c2a0012bfdf69ec20baaf6836881a62ecc56a7'
+BASE_SHA256 = 'c1f568bf481e9ec15496fc6c3f1843913c5385d42fb77c3985ef07d9f5380472'
 
 
 # Steam demo 0.62.2. The DLL is checked for compatibility and never copied into the APK.
